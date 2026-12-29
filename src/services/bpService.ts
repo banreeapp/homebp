@@ -9,11 +9,12 @@ import {
   query,
   where,
   orderBy,
+  limit,
   onSnapshot,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { BPRecord, MonitoringSession, UserProfile } from '../types/bloodPressure';
+import { BPRecord, MonitoringSession, PatientMember, UserProfile } from '../types/bloodPressure';
 import { calculateSessionAverage, classifyTSH } from '../utils/tshGuidelines';
 import { addDaysYMD, getTodayYMD } from '../utils/dateUtils';
 
@@ -73,6 +74,141 @@ export async function saveUserProfile(profile: UserProfile): Promise<void> {
   }
 }
 
+// Patient Members Service (Additional family members / patients under same account)
+export async function getPatients(userId: string): Promise<PatientMember[]> {
+  if (isGuestUser(userId)) {
+    const raw = localStorage.getItem(`tsh_patients_${userId}`);
+    const list: PatientMember[] = raw ? JSON.parse(raw) : [];
+    return list.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }
+
+  const path = `users/${userId}/patients`;
+  try {
+    const q = query(collection(db, 'users', userId, 'patients'), orderBy('createdAt', 'asc'), limit(50));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map(d => ({ id: d.id, ...d.data() } as PatientMember));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createPatient(
+  userId: string,
+  data: Omit<PatientMember, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+): Promise<PatientMember> {
+  const patientId = 'patient_' + Date.now();
+  const now = new Date().toISOString();
+  const newPatient = stripUndefined({
+    id: patientId,
+    userId,
+    displayName: data.displayName.trim().slice(0, 100),
+    relationship: data.relationship ? data.relationship.trim().slice(0, 60) : undefined,
+    age: data.age,
+    gender: data.gender || 'prefer_not_to_say',
+    hasHypertensionDiagnosis: data.hasHypertensionDiagnosis ?? true,
+    takingMedication: data.takingMedication ?? false,
+    medicationList: data.medicationList ? data.medicationList.trim().slice(0, 500) : undefined,
+    targetSys: data.targetSys ?? 135,
+    targetDia: data.targetDia ?? 85,
+    createdAt: now,
+    updatedAt: now,
+  }) as PatientMember;
+
+  if (isGuestUser(userId)) {
+    const current = await getPatients(userId);
+    localStorage.setItem(`tsh_patients_${userId}`, JSON.stringify([...current, newPatient]));
+    return newPatient;
+  }
+
+  const path = `users/${userId}/patients/${patientId}`;
+  try {
+    await setDoc(doc(db, 'users', userId, 'patients', patientId), newPatient);
+    return newPatient;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePatient(
+  userId: string,
+  patientId: string,
+  updates: Omit<PatientMember, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+): Promise<PatientMember> {
+  const updatedAt = new Date().toISOString();
+  const payload = stripUndefined({
+    displayName: updates.displayName.trim().slice(0, 100),
+    relationship: (updates.relationship || '').trim().slice(0, 60),
+    age: updates.age,
+    gender: updates.gender || 'prefer_not_to_say',
+    hasHypertensionDiagnosis: updates.hasHypertensionDiagnosis ?? true,
+    takingMedication: updates.takingMedication ?? false,
+    medicationList: (updates.medicationList || '').trim().slice(0, 500),
+    targetSys: updates.targetSys ?? 135,
+    targetDia: updates.targetDia ?? 85,
+    updatedAt,
+  });
+
+  if (isGuestUser(userId)) {
+    const current = await getPatients(userId);
+    const updatedList = current.map(p => (p.id === patientId ? { ...p, ...payload } : p));
+    localStorage.setItem(`tsh_patients_${userId}`, JSON.stringify(updatedList));
+    const found = updatedList.find(p => p.id === patientId);
+    return found || ({ id: patientId, userId, ...payload } as PatientMember);
+  }
+
+  const path = `users/${userId}/patients/${patientId}`;
+  try {
+    await updateDoc(doc(db, 'users', userId, 'patients', patientId), payload);
+    return { id: patientId, userId, ...payload } as PatientMember;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePatient(
+  userId: string,
+  patientId: string,
+  patientSessions: MonitoringSession[] = []
+): Promise<void> {
+  if (isGuestUser(userId)) {
+    const currentPatients = await getPatients(userId);
+    localStorage.setItem(
+      `tsh_patients_${userId}`,
+      JSON.stringify(currentPatients.filter(p => p.id !== patientId))
+    );
+    const allSessions = await getSessions(userId);
+    const removeIds = new Set(patientSessions.map(s => s.id));
+    allSessions.forEach(s => {
+      if (s.patientId === patientId) removeIds.add(s.id);
+    });
+    localStorage.setItem(
+      `tsh_sessions_${userId}`,
+      JSON.stringify(allSessions.filter(s => !removeIds.has(s.id)))
+    );
+    removeIds.forEach(sid => localStorage.removeItem(`tsh_records_${userId}_${sid}`));
+    return;
+  }
+
+  const path = `users/${userId}/patients/${patientId}`;
+  try {
+    // Delete associated records & sessions in safe chunks
+    for (const sess of patientSessions) {
+      const recs = await getRecords(userId, sess.id);
+      const batch = writeBatch(db);
+      recs.forEach(rec => {
+        if (rec.id) {
+          batch.delete(doc(db, 'users', userId, 'records', rec.id));
+        }
+      });
+      batch.delete(doc(db, 'users', userId, 'sessions', sess.id));
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'users', userId, 'patients', patientId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 // Monitoring Session Service
 export async function getSessions(userId: string): Promise<MonitoringSession[]> {
   if (isGuestUser(userId)) {
@@ -82,7 +218,7 @@ export async function getSessions(userId: string): Promise<MonitoringSession[]> 
 
   const path = `users/${userId}/sessions`;
   try {
-    const q = query(collection(db, 'users', userId, 'sessions'), orderBy('startDate', 'desc'));
+    const q = query(collection(db, 'users', userId, 'sessions'), orderBy('startDate', 'desc'), limit(100));
     const snapshot = await getDocs(q);
     return snapshot.docs.map(d => ({ id: d.id, ...d.data() } as MonitoringSession));
   } catch (error) {
@@ -93,24 +229,25 @@ export async function getSessions(userId: string): Promise<MonitoringSession[]> 
 export async function createMonitoringSession(
   userId: string,
   title: string = 'โปรแกรมบันทึกความดัน 7 วัน (TSH Protocol)',
-  startDateStr?: string
+  startDateStr?: string,
+  patientId?: string
 ): Promise<MonitoringSession> {
   const sessionId = 'session_' + Date.now();
-  const start = startDateStr ? new Date(startDateStr) : new Date();
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6); // 7 days: day 1 to day 7
+  const safeStartDate = startDateStr && /^\d{4}-\d{2}-\d{2}$/.test(startDateStr) ? startDateStr : getTodayYMD();
+  const safeEndDate = addDaysYMD(safeStartDate, 6);
 
-  const newSession: MonitoringSession = {
+  const newSession = stripUndefined({
     id: sessionId,
     userId,
+    patientId: patientId && patientId !== 'primary' ? patientId : undefined,
     title,
-    startDate: start.toISOString().split('T')[0],
-    endDate: end.toISOString().split('T')[0],
+    startDate: safeStartDate,
+    endDate: safeEndDate,
     status: 'in_progress',
     completedReadingsCount: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-  };
+  }) as MonitoringSession;
 
   if (isGuestUser(userId)) {
     const current = await getSessions(userId);
@@ -225,9 +362,18 @@ export async function getRecords(userId: string, sessionId?: string): Promise<BP
 
   const path = `users/${userId}/records`;
   try {
-    let q = query(collection(db, 'users', userId, 'records'), orderBy('dayIndex', 'asc'), orderBy('period', 'asc'));
+    let q = query(
+      collection(db, 'users', userId, 'records'),
+      orderBy('dayIndex', 'asc'),
+      orderBy('period', 'asc'),
+      limit(200)
+    );
     if (sessionId) {
-      q = query(collection(db, 'users', userId, 'records'), where('sessionId', '==', sessionId));
+      q = query(
+        collection(db, 'users', userId, 'records'),
+        where('sessionId', '==', sessionId),
+        limit(30)
+      );
     }
     const snapshot = await getDocs(q);
     const records = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as BPRecord));
@@ -348,8 +494,6 @@ export async function deleteBPRecord(userId: string, recordId: string, sessionId
 
 // Seed complete Demo 7-Day Protocol
 export async function seedDemo7DayData(userId: string, sessionId: string, startDateStr: string) {
-  const baseDate = new Date(startDateStr);
-
   const patternData: Array<{
     day: number;
     mSys1: number; mDia1: number; mPulse1: number;
@@ -375,9 +519,7 @@ export async function seedDemo7DayData(userId: string, sessionId: string, startD
   ];
 
   for (const item of patternData) {
-    const curDate = new Date(baseDate);
-    curDate.setDate(baseDate.getDate() + (item.day - 1));
-    const dateStr = curDate.toISOString().split('T')[0];
+    const dateStr = addDaysYMD(startDateStr, item.day - 1);
 
     // Morning
     const mAvg = calculateSessionAverage(

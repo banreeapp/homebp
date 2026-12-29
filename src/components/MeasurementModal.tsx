@@ -18,6 +18,11 @@ import {
 import { BPRecord, MeasurementPeriod, TSHCategory } from '../types/bloodPressure';
 import { calculateSessionAverage, classifyTSH, TSH_CATEGORIES, TSH_CHECKLIST_ITEMS } from '../utils/tshGuidelines';
 
+function getCurrentTimeHHmm(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
 interface MeasurementModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -26,6 +31,7 @@ interface MeasurementModalProps {
   dateStr: string;
   userId: string;
   sessionId: string;
+  patientName?: string;
   existingRecord?: BPRecord;
   onSave: (record: BPRecord) => Promise<void>;
 }
@@ -38,6 +44,7 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
   dateStr,
   userId,
   sessionId,
+  patientName,
   existingRecord,
   onSave,
 }) => {
@@ -59,7 +66,7 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
 
   // Metadata
   const [measuredAt, setMeasuredAt] = useState<string>(
-    existingRecord?.measuredAt || new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false })
+    existingRecord?.measuredAt || getCurrentTimeHHmm()
   );
   const [armUsed, setArmUsed] = useState<'left' | 'right'>(existingRecord?.armUsed || 'right');
   const [medicationTaken, setMedicationTaken] = useState<boolean>(existingRecord?.medicationTaken || false);
@@ -104,7 +111,7 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
       setDia3('');
       setPulse3('');
       setShowReading3(false);
-      setMeasuredAt(new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false }));
+      setMeasuredAt(getCurrentTimeHHmm());
       setArmUsed('right');
       setMedicationTaken(period === 'morning' ? false : true); // Morning typically before meds in TSH protocol
       setSymptoms('');
@@ -203,12 +210,12 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
 
     const recordToSave: BPRecord = {
       id: existingRecord?.id || `rec_${dayIndex}_${period}_${Date.now()}`,
-      userId,
-      sessionId,
+      userId: existingRecord?.userId || userId,
+      sessionId: existingRecord?.sessionId || sessionId,
       dayIndex,
       period,
       date: dateStr,
-      measuredAt,
+      measuredAt: measuredAt || getCurrentTimeHHmm(),
       sys1: s1,
       dia1: d1,
       pulse1: p1,
@@ -240,14 +247,15 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
       await onSave(recordToSave);
       onClose();
     } catch (err) {
-      console.error(err);
-      let detail = '';
-      if (err instanceof Error && err.message) {
+      console.error('Save BP record failed:', err);
+      const rawMessage = err instanceof Error ? err.message : String(err || '');
+      let detail = rawMessage;
+      if (rawMessage) {
         try {
-          const parsed = JSON.parse(err.message);
-          if (parsed?.error) detail = parsed.error;
+          const parsed = JSON.parse(rawMessage);
+          if (parsed?.error) detail = String(parsed.error);
         } catch {
-          detail = err.message;
+          detail = rawMessage;
         }
       }
       setErrorMsg(
@@ -275,13 +283,18 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
               {period === 'morning' ? <Sun className="w-6 h-6" /> : <Moon className="w-6 h-6" />}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black uppercase text-[#b7102a] bg-[#ffebee] px-2 py-0.5 rounded-md">
                   วันที่ {dayIndex} จาก 7 วัน
                 </span>
                 <span className="text-xs text-[#181A2E]/60 font-semibold">
                   {dateStr}
                 </span>
+                {patientName && (
+                  <span className="text-xs font-extrabold text-[#7d5800] bg-[#ffb702]/25 px-2 py-0.5 rounded-md border border-[#ffb702]/50">
+                    {patientName}
+                  </span>
+                )}
               </div>
               <h3 className="text-lg sm:text-xl font-extrabold text-[#181A2E] font-display">
                 บันทึกความดันโลหิตช่วง{period === 'morning' ? 'เช้า (หลังตื่นนอน)' : 'เย็น (ก่อนนอน)'}
@@ -401,52 +414,58 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
               </div>
               <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#181A2E]/70 mb-1">
+                  <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
                     SYS (ตัวบน)
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="120"
                     min="50"
                     max="280"
                     value={sys1}
                     onChange={(e) => setSys1(e.target.value)}
-                    className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-[#181A2E]"
+                    className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-[#181A2E]/25 focus:border-[#b7102a] focus:ring-2 focus:ring-[#b7102a]/20 text-[#181A2E]"
                     required
                   />
-                  <span className="block text-center text-[10px] text-[#181A2E]/50 mt-0.5">mmHg</span>
+                  <span className="block text-center text-[11px] text-[#181A2E]/50 mt-0.5">mmHg</span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#181A2E]/70 mb-1">
+                  <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
                     DIA (ตัวล่าง)
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="80"
                     min="30"
                     max="180"
                     value={dia1}
                     onChange={(e) => setDia1(e.target.value)}
-                    className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-[#181A2E]"
+                    className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-[#181A2E]/25 focus:border-[#b7102a] focus:ring-2 focus:ring-[#b7102a]/20 text-[#181A2E]"
                     required
                   />
-                  <span className="block text-center text-[10px] text-[#181A2E]/50 mt-0.5">mmHg</span>
+                  <span className="block text-center text-[11px] text-[#181A2E]/50 mt-0.5">mmHg</span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#181A2E]/70 mb-1">
+                  <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
                     PULSE (ชีพจร)
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="75"
                     min="30"
                     max="220"
                     value={pulse1}
                     onChange={(e) => setPulse1(e.target.value)}
-                    className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-[#181A2E]"
+                    className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-[#181A2E]/25 focus:border-[#b7102a] focus:ring-2 focus:ring-[#b7102a]/20 text-[#181A2E]"
                     required
                   />
-                  <span className="block text-center text-[10px] text-[#181A2E]/50 mt-0.5">bpm</span>
+                  <span className="block text-center text-[11px] text-[#181A2E]/50 mt-0.5">bpm</span>
                 </div>
               </div>
             </div>
@@ -514,52 +533,58 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
               </div>
               <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#181A2E]/70 mb-1">
+                  <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
                     SYS (ตัวบน)
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="120"
                     min="50"
                     max="280"
                     value={sys2}
                     onChange={(e) => setSys2(e.target.value)}
-                    className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-[#181A2E]"
+                    className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-[#181A2E]/25 focus:border-[#b7102a] focus:ring-2 focus:ring-[#b7102a]/20 text-[#181A2E]"
                     required
                   />
-                  <span className="block text-center text-[10px] text-[#181A2E]/50 mt-0.5">mmHg</span>
+                  <span className="block text-center text-[11px] text-[#181A2E]/50 mt-0.5">mmHg</span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#181A2E]/70 mb-1">
+                  <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
                     DIA (ตัวล่าง)
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="80"
                     min="30"
                     max="180"
                     value={dia2}
                     onChange={(e) => setDia2(e.target.value)}
-                    className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-[#181A2E]"
+                    className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-[#181A2E]/25 focus:border-[#b7102a] focus:ring-2 focus:ring-[#b7102a]/20 text-[#181A2E]"
                     required
                   />
-                  <span className="block text-center text-[10px] text-[#181A2E]/50 mt-0.5">mmHg</span>
+                  <span className="block text-center text-[11px] text-[#181A2E]/50 mt-0.5">mmHg</span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#181A2E]/70 mb-1">
+                  <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
                     PULSE (ชีพจร)
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="75"
                     min="30"
                     max="220"
                     value={pulse2}
                     onChange={(e) => setPulse2(e.target.value)}
-                    className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-[#181A2E]"
+                    className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-[#181A2E]/25 focus:border-[#b7102a] focus:ring-2 focus:ring-[#b7102a]/20 text-[#181A2E]"
                     required
                   />
-                  <span className="block text-center text-[10px] text-[#181A2E]/50 mt-0.5">bpm</span>
+                  <span className="block text-center text-[11px] text-[#181A2E]/50 mt-0.5">bpm</span>
                 </div>
               </div>
             </div>
@@ -610,39 +635,45 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
                 </div>
                 <div className="grid grid-cols-3 gap-2 sm:gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-orange-900 mb-1">
+                    <label className="block text-xs font-bold text-orange-900 mb-1">
                       SYS (ตัวบน)
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
                       placeholder="120"
                       value={sys3}
                       onChange={(e) => setSys3(e.target.value)}
-                      className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border border-orange-300 text-[#181A2E]"
+                      className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-orange-300 focus:border-orange-500 text-[#181A2E]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-orange-900 mb-1">
+                    <label className="block text-xs font-bold text-orange-900 mb-1">
                       DIA (ตัวล่าง)
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
                       placeholder="80"
                       value={dia3}
                       onChange={(e) => setDia3(e.target.value)}
-                      className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border border-orange-300 text-[#181A2E]"
+                      className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-orange-300 focus:border-orange-500 text-[#181A2E]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-orange-900 mb-1">
+                    <label className="block text-xs font-bold text-orange-900 mb-1">
                       PULSE (ชีพจร)
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
                       placeholder="75"
                       value={pulse3}
                       onChange={(e) => setPulse3(e.target.value)}
-                      className="w-full text-center text-xl sm:text-2xl font-black font-display py-2 bg-white rounded-xl border border-orange-300 text-[#181A2E]"
+                      className="w-full min-h-[56px] sm:min-h-[60px] text-center text-2xl sm:text-3xl font-black font-display py-2.5 bg-white rounded-xl border-1.5 border-orange-300 focus:border-orange-500 text-[#181A2E]"
                     />
                   </div>
                 </div>

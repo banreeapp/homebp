@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Printer, Heart, ShieldCheck, Download, AlertTriangle } from 'lucide-react';
 import { BPRecord, MonitoringSession, UserProfile, TSHSummaryReport } from '../types/bloodPressure';
 import { TSH_CATEGORIES } from '../utils/tshGuidelines';
+import { addDaysYMD, getTodayYMD, parseLocalDate } from '../utils/dateUtils';
 
 interface DoctorPrintReportProps {
   isOpen: boolean;
@@ -22,7 +23,9 @@ export const DoctorPrintReport: React.FC<DoctorPrintReportProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const baseDate = new Date(session?.startDate || new Date().toISOString().split('T')[0]);
+  const safeStartDate = session?.startDate || getTodayYMD();
+  const targetLabel = `${report.targetSys}/${report.targetDia}`;
+  const isCustomTarget = report.targetSys !== 135 || report.targetDia !== 85;
   const catInfo = TSH_CATEGORIES[report.category] || TSH_CATEGORIES.normal;
 
   const handlePrint = () => {
@@ -78,7 +81,9 @@ export const DoctorPrintReport: React.FC<DoctorPrintReportProps> = ({
                 </div>
               </div>
               <div className="text-right text-xs shrink-0">
-                <p className="font-bold text-[#b7102a]">เกณฑ์เป้าหมายที่บ้าน: &lt; 135/85 mmHg</p>
+                <p className="font-bold text-[#b7102a]">
+                  เกณฑ์{isCustomTarget ? 'เป้าหมายส่วนตัว' : 'เป้าหมายที่บ้าน'}: &lt; {targetLabel} mmHg
+                </p>
                 <p className="text-[11px] text-[#181A2E]/60">พิมพ์เมื่อ: {new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
               </div>
             </div>
@@ -138,8 +143,8 @@ export const DoctorPrintReport: React.FC<DoctorPrintReportProps> = ({
                 </span>
                 <p className="text-xs font-bold text-[#181A2E] mt-1">
                   {report.isUnderControl
-                    ? '✓ ความดันที่บ้านควบคุมได้ดี (< 135/85 mmHg)'
-                    : '⚠ สูงกว่าเกณฑ์มาตรฐานวัดที่บ้าน (≥ 135/85 mmHg)'}
+                    ? `✓ ความดันที่บ้านควบคุมได้ดี (< ${targetLabel} mmHg)`
+                    : `⚠ สูงกว่าเกณฑ์${isCustomTarget ? 'เป้าหมายส่วนตัว' : 'มาตรฐานวัดที่บ้าน'} (≥ ${targetLabel} mmHg)`}
                 </p>
               </div>
             </div>
@@ -197,8 +202,7 @@ export const DoctorPrintReport: React.FC<DoctorPrintReportProps> = ({
               </thead>
               <tbody>
                 {[1, 2, 3, 4, 5, 6, 7].map((dayNum) => {
-                  const curDate = new Date(baseDate);
-                  curDate.setDate(baseDate.getDate() + (dayNum - 1));
+                  const curDate = parseLocalDate(addDaysYMD(safeStartDate, dayNum - 1));
                   const dateShort = curDate.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
 
                   const mRec = records.find(r => r.dayIndex === dayNum && r.period === 'morning');

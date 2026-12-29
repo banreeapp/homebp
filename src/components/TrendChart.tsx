@@ -5,9 +5,18 @@ import { Sun, Moon, Info } from 'lucide-react';
 interface TrendChartProps {
   records: BPRecord[];
   startDateStr: string;
+  targetSys?: number;
+  targetDia?: number;
 }
 
-export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr }) => {
+export const TrendChart: React.FC<TrendChartProps> = ({
+  records,
+  startDateStr,
+  targetSys = 135,
+  targetDia = 85,
+}) => {
+  const isCustomTarget = targetSys !== 135 || targetDia !== 85;
+  const thresholdLabelPrefix = isCustomTarget ? 'เป้าหมาย' : 'TSH';
   const [hoveredPoint, setHoveredPoint] = useState<{
     day: number;
     period: 'morning' | 'evening';
@@ -47,13 +56,17 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
   // Chart dimensions
   const width = 800;
   const height = 320;
-  const padding = { top: 30, right: 30, bottom: 50, left: 55 };
+  const padding = { top: 30, right: 64, bottom: 50, left: 55 };
   const graphWidth = width - padding.left - padding.right;
   const graphHeight = height - padding.top - padding.bottom;
 
-  // BP Scale: from 50 mmHg to 180 mmHg
-  const minBP = 50;
-  const maxBP = 180;
+  // Dynamic BP Scale covering both recorded values and configured target lines
+  const allSysValues = records.map(r => r.avgSys);
+  const allDiaValues = records.map(r => r.avgDia);
+  const rawMin = Math.min(50, ...allDiaValues, targetDia - 15);
+  const rawMax = Math.max(180, ...allSysValues, targetSys + 15);
+  const minBP = Math.max(30, Math.floor(rawMin / 10) * 10);
+  const maxBP = Math.min(260, Math.ceil(rawMax / 10) * 10);
 
   const getY = (val: number) => {
     const clamped = Math.max(minBP, Math.min(maxBP, val));
@@ -64,9 +77,18 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
     return padding.left + (index / (points.length - 1)) * graphWidth;
   };
 
-  // Threshold lines for TSH HBPM
-  const ySys135 = getY(135);
-  const yDia85 = getY(85);
+  // Threshold lines for target SYS/DIA
+  const yTargetSys = getY(targetSys);
+  const yTargetDia = getY(targetDia);
+
+  // Build crisp grid ticks + threshold values (avoid overlapping labels)
+  const baseTicks: number[] = [];
+  for (let v = minBP; v <= maxBP; v += 20) {
+    if (Math.abs(v - targetSys) >= 7 && Math.abs(v - targetDia) >= 7) {
+      baseTicks.push(v);
+    }
+  }
+  const gridTicks = Array.from(new Set([...baseTicks, targetDia, targetSys])).sort((a, b) => a - b);
 
   // Filter valid data points
   const validPoints = points
@@ -100,7 +122,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
             กราฟแนวโน้มความดันโลหิต 7 วันต่อเนื่อง
           </h3>
           <p className="text-xs text-[#181A2E]/60">
-            แสดงค่าตัวบน (SYS) และตัวล่าง (DIA) เทียบกับเส้นมาตรฐาน TSH (135/85 mmHg)
+            แสดงค่าตัวบน (SYS) และตัวล่าง (DIA) เทียบกับเส้น{isCustomTarget ? 'เป้าหมายส่วนตัว' : 'มาตรฐาน TSH'} ({targetSys}/{targetDia} mmHg)
           </p>
         </div>
 
@@ -116,11 +138,11 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-4 h-0.5 border-t-2 border-dashed border-red-500" />
-            <span className="text-[11px] text-red-600">เกณฑ์ 135</span>
+            <span className="text-[11px] text-red-600">เกณฑ์ {targetSys}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-4 h-0.5 border-t-2 border-dashed border-emerald-600" />
-            <span className="text-[11px] text-emerald-600">เกณฑ์ 85</span>
+            <span className="text-[11px] text-emerald-600">เกณฑ์ {targetDia}</span>
           </div>
         </div>
       </div>
@@ -131,10 +153,10 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
           <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto select-none">
             
             {/* Grid horizontal lines */}
-            {[60, 80, 85, 100, 120, 135, 140, 160, 180].map((val) => {
+            {gridTicks.map((val) => {
               const y = getY(val);
-              const isTshSys = val === 135;
-              const isTshDia = val === 85;
+              const isTargetSysLine = val === targetSys;
+              const isTargetDiaLine = val === targetDia;
 
               return (
                 <g key={val}>
@@ -143,19 +165,19 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
                     y1={y}
                     x2={width - padding.right}
                     y2={y}
-                    stroke={isTshSys ? '#b7102a' : isTshDia ? '#006948' : '#181A2E'}
-                    strokeOpacity={isTshSys || isTshDia ? 0.7 : 0.08}
-                    strokeDasharray={isTshSys || isTshDia ? '5,5' : undefined}
-                    strokeWidth={isTshSys || isTshDia ? 1.5 : 1}
+                    stroke={isTargetSysLine ? '#b7102a' : isTargetDiaLine ? '#006948' : '#181A2E'}
+                    strokeOpacity={isTargetSysLine || isTargetDiaLine ? 0.75 : 0.08}
+                    strokeDasharray={isTargetSysLine || isTargetDiaLine ? '5,5' : undefined}
+                    strokeWidth={isTargetSysLine || isTargetDiaLine ? 1.5 : 1}
                   />
                   <text
                     x={padding.left - 8}
                     y={y + 4}
                     textAnchor="end"
                     fontSize="10"
-                    fontWeight={isTshSys || isTshDia ? '800' : '500'}
-                    fill={isTshSys ? '#b7102a' : isTshDia ? '#006948' : '#181A2E'}
-                    fillOpacity={isTshSys || isTshDia ? 1 : 0.5}
+                    fontWeight={isTargetSysLine || isTargetDiaLine ? '800' : '500'}
+                    fill={isTargetSysLine ? '#b7102a' : isTargetDiaLine ? '#006948' : '#181A2E'}
+                    fillOpacity={isTargetSysLine || isTargetDiaLine ? 1 : 0.5}
                   >
                     {val}
                   </text>
@@ -166,29 +188,29 @@ export const TrendChart: React.FC<TrendChartProps> = ({ records, startDateStr })
             {/* Threshold Labels on Right */}
             <text
               x={width - padding.right + 6}
-              y={ySys135 + 3}
+              y={yTargetSys + 3}
               fontSize="9"
               fontWeight="bold"
               fill="#b7102a"
             >
-              TSH 135
+              {thresholdLabelPrefix} {targetSys}
             </text>
             <text
               x={width - padding.right + 6}
-              y={yDia85 + 3}
+              y={yTargetDia + 3}
               fontSize="9"
               fontWeight="bold"
               fill="#006948"
             >
-              TSH 85
+              {thresholdLabelPrefix} {targetDia}
             </text>
 
-            {/* Shaded Target Safe Zone (< 135 and < 85) */}
+            {/* Shaded Target Safe Zone (< targetSys) */}
             <rect
               x={padding.left}
-              y={ySys135}
+              y={yTargetSys}
               width={graphWidth}
-              height={getY(minBP) - ySys135}
+              height={Math.max(0, getY(minBP) - yTargetSys)}
               fill="#006948"
               fillOpacity="0.03"
             />

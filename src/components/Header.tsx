@@ -6,6 +6,8 @@ import { UserProfile } from '../types/bloodPressure';
 interface HeaderProps {
   user: FirebaseUser | null;
   profile: UserProfile | null;
+  largeText: boolean;
+  onToggleLargeText: () => void;
   onOpenProfile: () => void;
   onOpenGuidelines: () => void;
   onOpenPrintReport: () => void;
@@ -19,6 +21,8 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   user,
   profile,
+  largeText,
+  onToggleLargeText,
   onOpenProfile,
   onOpenGuidelines,
   onOpenPrintReport,
@@ -28,6 +32,8 @@ export const Header: React.FC<HeaderProps> = ({
   onNewCycle,
   isLoadingDemo,
 }) => {
+  const targetSys = profile?.targetSys ?? 135;
+  const targetDia = profile?.targetDia ?? 85;
   return (
     <header className="bg-white border-b-2 border-[#181A2E]/10 sticky top-0 z-30 shadow-xs">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -55,7 +61,23 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Quick Actions & User Bar */}
           <div className="flex items-center flex-wrap gap-2">
-            
+
+            {/* Large Text Accessibility Toggle */}
+            <button
+              type="button"
+              onClick={onToggleLargeText}
+              aria-pressed={largeText}
+              className={`px-3 py-2 text-xs sm:text-sm font-extrabold rounded-xl border-1.5 flex items-center gap-1 cursor-pointer transition ${
+                largeText
+                  ? 'bg-[#181A2E] text-white border-[#181A2E] shadow-[0_3px_0_#000000]'
+                  : 'bg-[#fbf8ff] hover:bg-[#edecff] text-[#181A2E] border-[#181A2E]/20 btn-secondary-shelf'
+              }`}
+              title={largeText ? 'ปิดโหมดตัวอักษรใหญ่' : 'เปิดโหมดตัวอักษรใหญ่ (อ่านง่าย)'}
+            >
+              <span className="font-display">ก+</span>
+              <span className="hidden xl:inline">{largeText ? 'ตัวใหญ่' : 'ขนาดปกติ'}</span>
+            </button>
+
             {/* TSH Guidelines Button */}
             <button
               onClick={onOpenGuidelines}
@@ -104,7 +126,7 @@ export const Header: React.FC<HeaderProps> = ({
                       {profile?.displayName || user.displayName || 'ผู้ป่วย'}
                     </p>
                     <p className="text-[10px] text-[#181A2E]/60 leading-tight">
-                      เป้าหมาย &lt; 135/85
+                      เป้าหมาย &lt; {targetSys}/{targetDia}
                     </p>
                   </div>
                 </button>

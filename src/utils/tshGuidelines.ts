@@ -139,7 +139,13 @@ export function calculateSessionAverage(
  * - Clinical diagnosis is based on Day 2 - Day 7 averages (ideal: at least 12 readings)
  * - TSH threshold for home BP control is mean < 135/85 mmHg
  */
-export function generateTSHReport(records: BPRecord[]): TSHSummaryReport {
+export function generateTSHReport(
+  records: BPRecord[],
+  targetSys: number = 135,
+  targetDia: number = 85
+): TSHSummaryReport {
+  const safeTargetSys = Number.isFinite(targetSys) && targetSys >= 80 && targetSys <= 200 ? Math.round(targetSys) : 135;
+  const safeTargetDia = Number.isFinite(targetDia) && targetDia >= 40 && targetDia <= 120 ? Math.round(targetDia) : 85;
   const recordedSessionsCount = records.length;
   const completionPercentage = Math.round((recordedSessionsCount / 14) * 100);
 
@@ -180,18 +186,22 @@ export function generateTSHReport(records: BPRecord[]): TSHSummaryReport {
   const isMorningSurgeSignificant = morningSurge >= 15; // > 15-20 mmHg is clinically notable in Thai guidelines
 
   const pulsePressure = tshSys > 0 && tshDia > 0 ? tshSys - tshDia : 0;
-  const isUnderControl = tshSys > 0 && tshSys < 135 && tshDia < 85;
+  const isUnderControl = tshSys > 0 && tshSys < safeTargetSys && tshDia < safeTargetDia;
 
   const category = classifyTSH(tshSys, tshDia);
+  const isDefaultTarget = safeTargetSys === 135 && safeTargetDia === 85;
+  const targetLabel = isDefaultTarget
+    ? `เป้าหมายมาตรฐาน TSH (${safeTargetSys}/${safeTargetDia} mmHg)`
+    : `เป้าหมายส่วนตัว (${safeTargetSys}/${safeTargetDia} mmHg)`;
 
   // Clinical interpretation text
   let clinicalInterpretation = '';
   if (tshSys === 0) {
     clinicalInterpretation = 'ยังไม่มีข้อมูลการบันทึกเพียงพอ กรุณาเริ่มบันทึกตามรอบ 7 วัน';
   } else if (isUnderControl) {
-    clinicalInterpretation = `ควบคุมความดันโลหิตได้ดีตามเป้าหมายของ TSH (ค่าเฉลี่ยวันที่ 2-7 คือ ${tshSys}/${tshDia} mmHg ซึ่งต่ำกว่าเกณฑ์ 135/85 mmHg)`;
+    clinicalInterpretation = `ควบคุมความดันโลหิตได้ดีตาม${targetLabel} (ค่าเฉลี่ยวันที่ 2-7 คือ ${tshSys}/${tshDia} mmHg ซึ่งต่ำกว่าเกณฑ์ ${safeTargetSys}/${safeTargetDia} mmHg)`;
   } else {
-    clinicalInterpretation = `ค่าเฉลี่ยความดันโลหิตที่บ้าน (${tshSys}/${tshDia} mmHg) สูงกว่าเกณฑ์เป้าหมายมาตรฐานของสมาคมความดันโลหิตสูงแห่งประเทศไทย (< 135/85 mmHg) ควรนำผลนี้ปรึกษาแพทย์`;
+    clinicalInterpretation = `ค่าเฉลี่ยความดันโลหิตที่บ้าน (${tshSys}/${tshDia} mmHg) สูงกว่า${targetLabel} ควรนำผลนี้ปรึกษาแพทย์`;
   }
 
   const lifestyleAdvice = [
@@ -224,6 +234,8 @@ export function generateTSHReport(records: BPRecord[]): TSHSummaryReport {
     morningSurge,
     isMorningSurgeSignificant,
     pulsePressure,
+    targetSys: safeTargetSys,
+    targetDia: safeTargetDia,
     isUnderControl,
     category,
     clinicalInterpretation,

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { X, User, Save, Plus, Calendar, FileText, Download, Check } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, User, Save, Plus, Calendar, Download, Check, RotateCcw, AlertCircle, Target } from 'lucide-react';
 import { UserProfile, MonitoringSession } from '../types/bloodPressure';
+import { getTodayYMD } from '../utils/dateUtils';
 
 interface PatientProfileModalProps {
   isOpen: boolean;
@@ -43,12 +44,26 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
   // New Cycle form
   const [showNewCycleForm, setShowNewCycleForm] = useState(false);
   const [newCycleTitle, setNewCycleTitle] = useState('รอบบันทึก 7 วัน (ก่อนพบแพทย์)');
-  const [newCycleStartDate, setNewCycleStartDate] = useState(
-    new Date().toISOString().split('T')[0]
-  );
+  const [newCycleStartDate, setNewCycleStartDate] = useState(getTodayYMD());
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setDisplayName(profile?.displayName || '');
+    setAge(profile?.age?.toString() || '');
+    setGender(profile?.gender || 'prefer_not_to_say');
+    setHasHypertensionDiagnosis(profile?.hasHypertensionDiagnosis ?? true);
+    setTakingMedication(profile?.takingMedication ?? false);
+    setMedicationList(profile?.medicationList || '');
+    setTargetSys((profile?.targetSys ?? 135).toString());
+    setTargetDia((profile?.targetDia ?? 85).toString());
+    setNewCycleStartDate(getTodayYMD());
+    setSaveError('');
+    setSaveSuccess(false);
+  }, [profile, isOpen]);
 
   if (!isOpen) return null;
 
@@ -56,24 +71,55 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
     e.preventDefault();
     if (!profile) return;
 
+    setSaveError('');
+    setSaveSuccess(false);
+
+    const parsedSys = parseInt(targetSys, 10);
+    const parsedDia = parseInt(targetDia, 10);
+    const safeTargetSys = Number.isFinite(parsedSys) ? parsedSys : 135;
+    const safeTargetDia = Number.isFinite(parsedDia) ? parsedDia : 85;
+
+    if (safeTargetSys < 80 || safeTargetSys > 200 || safeTargetDia < 40 || safeTargetDia > 120) {
+      setSaveError('กรุณากรอกค่าเป้าหมายในช่วง SYS 80–200 mmHg และ DIA 40–120 mmHg');
+      return;
+    }
+
+    if (safeTargetDia >= safeTargetSys) {
+      setSaveError('ค่าเป้าหมายตัวล่าง (DIA) ต้องน้อยกว่าตัวบน (SYS)');
+      return;
+    }
+
     setIsSaving(true);
     try {
       await onSaveProfile({
         ...profile,
-        displayName: displayName.trim() || 'ผู้รับการตรวจ',
-        age: age ? parseInt(age, 10) : undefined,
+        displayName: displayName.trim().slice(0, 100) || 'ผู้รับการตรวจ',
+        age: age ? Math.min(130, Math.max(0, parseInt(age, 10))) : undefined,
         gender,
         hasHypertensionDiagnosis,
         takingMedication,
-        medicationList: medicationList.trim(),
-        targetSys: parseInt(targetSys, 10) || 135,
-        targetDia: parseInt(targetDia, 10) || 85,
+        medicationList: medicationList.trim().slice(0, 500),
+        targetSys: safeTargetSys,
+        targetDia: safeTargetDia,
         updatedAt: new Date().toISOString(),
       });
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2000);
+      setTimeout(() => setSaveSuccess(false), 2500);
     } catch (err) {
       console.error(err);
+      const rawMessage = err instanceof Error ? err.message : String(err || '');
+      let detail = rawMessage;
+      try {
+        const parsed = JSON.parse(rawMessage);
+        if (parsed?.error) detail = String(parsed.error);
+      } catch {
+        detail = rawMessage;
+      }
+      setSaveError(
+        detail
+          ? `ไม่สามารถบันทึกข้อมูลได้: ${detail}`
+          : 'ไม่สามารถบันทึกข้อมูลผู้ป่วยได้ กรุณาลองใหม่อีกครั้ง'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -81,7 +127,7 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
 
   const handleCreateCycle = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onStartNewCycle(newCycleTitle, newCycleStartDate);
+    await onStartNewCycle(newCycleTitle.trim() || 'รอบบันทึก 7 วัน', newCycleStartDate || getTodayYMD());
     setShowNewCycleForm(false);
   };
 
@@ -228,28 +274,97 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({
               </div>
             </div>
 
+            {/* Custom BP Target Editor */}
+            <div className="p-3.5 bg-[#fff9e6] rounded-2xl border-1.5 border-[#ffe08a] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#7d5800] flex items-center gap-1.5">
+                  <Target className="w-4 h-4 text-[#b38000]" />
+                  <span>ค่าเป้าหมายความดันโลหิตที่บ้าน (mmHg)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetSys('135');
+                    setTargetDia('85');
+                  }}
+                  className="text-[11px] font-bold text-[#7d5800] bg-white hover:bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-300 flex items-center gap-1 cursor-pointer transition"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>รีเซ็ตเป็นเกณฑ์ TSH (135/85)</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#181A2E]/80 mb-1">
+                    เป้าหมายตัวบน (SYS &lt;)
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="80"
+                    max="200"
+                    value={targetSys}
+                    onChange={(e) => setTargetSys(e.target.value)}
+                    className="w-full px-3 py-2 bg-white rounded-xl border-1.5 border-amber-300 focus:border-[#b7102a] text-sm text-[#181A2E] font-black font-display"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#181A2E]/80 mb-1">
+                    เป้าหมายตัวล่าง (DIA &lt;)
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="40"
+                    max="120"
+                    value={targetDia}
+                    onChange={(e) => setTargetDia(e.target.value)}
+                    className="w-full px-3 py-2 bg-white rounded-xl border-1.5 border-amber-300 focus:border-[#b7102a] text-sm text-[#181A2E] font-black font-display"
+                    required
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[#7d5800]/90">
+                ค่ามาตรฐาน TSH สำหรับวัดที่บ้านคือ &lt; 135/85 mmHg — เป้าหมายนี้จะนำไปแสดงในกราฟ รายงานแพทย์ และการประเมินผลทั้งหมด
+              </p>
+            </div>
+
             {/* Current Medications text */}
             <div>
-              <label className="block text-xs font-bold text-[#181A2E]/80 mb-1">
-                รายชื่อยาลดความดันโลหิตที่รับประทานในปัจจุบัน (ถ้ามี):
-              </label>
-              <input
-                type="text"
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-[#181A2E]/80">
+                  รายชื่อยาลดความดันโลหิตที่รับประทานในปัจจุบัน (ถ้ามี):
+                </label>
+                <span className="text-[10px] text-[#181A2E]/50 font-semibold">
+                  {medicationList.length}/500
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                maxLength={500}
                 placeholder="เช่น Amlodipine 5mg วันละ 1 เม็ด เช้า, Losartan 50mg"
                 value={medicationList}
-                onChange={(e) => setMedicationList(e.target.value)}
-                className="w-full px-3 py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-xs text-[#181A2E]"
+                onChange={(e) => setMedicationList(e.target.value.slice(0, 500))}
+                className="w-full px-3 py-2 bg-white rounded-xl border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] text-xs text-[#181A2E] resize-none"
               />
             </div>
 
+            {saveError && (
+              <div className="p-2.5 bg-red-100 text-red-900 border border-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                <span>{saveError}</span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-[#006948] font-bold">
-                {saveSuccess ? '✓ บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว' : ''}
+                {saveSuccess ? '✓ บันทึกข้อมูลส่วนตัวและเป้าหมายเรียบร้อยแล้ว' : ''}
               </span>
               <button
                 type="submit"
                 disabled={isSaving}
-                className="px-4 py-2 bg-[#181A2E] hover:bg-[#2d2f44] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 bg-[#181A2E] hover:bg-[#2d2f44] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูลผู้ป่วย'}</span>

@@ -16,12 +16,17 @@ import {
 import { 
   BPRecord, 
   MonitoringSession, 
+  PatientMember,
   UserProfile, 
   MeasurementPeriod 
 } from './types/bloodPressure';
 import { 
   getUserProfile, 
   saveUserProfile, 
+  getPatients,
+  createPatient,
+  updatePatient,
+  deletePatient,
   getSessions, 
   createMonitoringSession, 
   subscribeToRecords, 
@@ -40,6 +45,10 @@ import { MeasurementModal } from './components/MeasurementModal';
 import { DoctorPrintReport } from './components/DoctorPrintReport';
 import { GuidelineModal } from './components/GuidelineModal';
 import { PatientProfileModal } from './components/PatientProfileModal';
+import { CycleSwitcher } from './components/CycleSwitcher';
+import { LineShareModal } from './components/LineShareModal';
+import { PatientSwitcher } from './components/PatientSwitcher';
+import { AddPatientModal } from './components/AddPatientModal';
 import { Heart, Sparkles, CheckCircle2, ShieldCheck, LogIn, ArrowRight, AlertCircle } from 'lucide-react';
 
 interface ActiveUser {
@@ -57,6 +66,8 @@ export default function App() {
   });
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [patients, setPatients] = useState<PatientMember[]>([]);
+  const [selectedPatientId, setSelectedPatientId] = useState<string>('primary');
   const [sessions, setSessions] = useState<MonitoringSession[]>([]);
   const [currentSession, setCurrentSession] = useState<MonitoringSession | null>(null);
   const [records, setRecords] = useState<BPRecord[]>([]);
@@ -70,6 +81,27 @@ export default function App() {
   const [isPrintReportOpen, setIsPrintReportOpen] = useState(false);
   const [isGuidelinesOpen, setIsGuidelinesOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isLineShareOpen, setIsLineShareOpen] = useState(false);
+  const [isPatientModalOpen, setIsPatientModalOpen] = useState(false);
+  const [editingPatient, setEditingPatient] = useState<PatientMember | null>(null);
+
+  // Accessibility: Large Text Mode persisted in localStorage
+  const [largeText, setLargeText] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tsh_large_text') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('large-text-mode', largeText);
+    try {
+      localStorage.setItem('tsh_large_text', largeText ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [largeText]);
 
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
   const [isLoadingDemo, setIsLoadingDemo] = useState(false);
@@ -104,6 +136,8 @@ export default function App() {
         } else {
           setActiveUser(null);
           setProfile(null);
+          setPatients([]);
+          setSelectedPatientId('primary');
           setSessions([]);
           setCurrentSession(null);
           setRecords([]);
@@ -114,6 +148,10 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  // Helper to filter sessions belonging to a specific patient ('primary' matches unset patientId)
+  const getPatientSessions = (all: MonitoringSession[], pid: string) =>
+    all.filter((s) => (pid === 'primary' ? !s.patientId || s.patientId === 'primary' : s.patientId === pid));
 
   // Helper to load or initialize user data
   const initUserData = async (usr: ActiveUser) => {
@@ -134,13 +172,21 @@ export default function App() {
       }
       setProfile(userProf);
 
-      const sessList = await getSessions(usr.uid);
-      if (sessList && sessList.length > 0) {
-        setSessions(sessList);
-        setCurrentSession(sessList[0]);
+      const [patientList, sessList] = await Promise.all([
+        getPatients(usr.uid),
+        getSessions(usr.uid),
+      ]);
+      setPatients(patientList || []);
+      setSelectedPatientId('primary');
+
+      const ownerSessions = getPatientSessions(sessList || [], 'primary');
+      if (ownerSessions.length > 0) {
+        setSessions(sessList || []);
+        setCurrentSession(ownerSessions[0]);
       } else {
-        const newSess = await createMonitoringSession(usr.uid);
-        setSessions([newSess]);
+        const newSess = await createMonitoringSession(usr.uid, 'รอบบันทึกความดัน 7 วัน (TSH Protocol)', undefined, 'primary');
+        const nextAll = [newSess, ...(sessList || [])];
+        setSessions(nextAll);
         setCurrentSession(newSess);
       }
     } catch (err) {
@@ -172,8 +218,112 @@ export default function App() {
     return () => unsubscribe();
   }, [activeUser, currentSession]);
 
-  // Compute TSH Report
-  const tshReport = generateTSHReport(records);
+  // Derive active patient profile & sessions
+  const activePatientMember =
+    selectedPatientId === 'primary'
+      ? null
+      : patients.find((p) => p.id === selectedPatientId) || null;
+
+  const activeProfile: UserProfile | null = activePatientMember
+    ? {
+        uid: activePatientMember.userId,
+        displayName: activePatientMember.displayName,
+        age: activePatientMember.age,
+        gender: activePatientMember.gender,
+        hasHypertensionDiagnosis: activePatientMember.hasHypertensionDiagnosis,
+        takingMedication: activePatientMember.takingMedication,
+        medicationList: activePatientMember.medicationList,
+        targetSys: activePatientMember.targetSys ?? 135,
+        targetDia: activePatientMember.targetDia ?? 85,
+        createdAt: activePatientMember.createdAt,
+        updatedAt: activePatientMember.updatedAt,
+      }
+    : profile;
+
+  const activeSessions = getPatientSessions(sessions, selectedPatientId);
+
+  // Derive configured BP targets (TSH default 135/85)
+  const targetSys = activeProfile?.targetSys ?? 135;
+  const targetDia = activeProfile?.targetDia ?? 85;
+
+  // Compute TSH Report using configured target BP
+  const tshReport = generateTSHReport(records, targetSys, targetDia);
+
+  // Switch active patient & ensure they have at least one 7-day cycle
+  const handleSelectPatient = async (patientId: string) => {
+    if (!activeUser) return;
+    setSelectedPatientId(patientId);
+    const matching = getPatientSessions(sessions, patientId);
+    if (matching.length > 0) {
+      setCurrentSession(matching[0]);
+      return;
+    }
+    const targetName =
+      patientId === 'primary'
+        ? profile?.displayName || 'ฉัน'
+        : patients.find((p) => p.id === patientId)?.displayName || 'รายชื่อใหม่';
+    const newSess = await createMonitoringSession(
+      activeUser.uid,
+      `รอบบันทึก 7 วัน (${targetName})`,
+      getTodayYMD(),
+      patientId
+    );
+    setSessions((prev) => [newSess, ...prev]);
+    setCurrentSession(newSess);
+  };
+
+  // Add or edit additional patient profile
+  const handleSavePatient = async (
+    data: Omit<PatientMember, 'id' | 'userId' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => {
+    if (!activeUser) return;
+    if (existingId) {
+      const updated = await updatePatient(activeUser.uid, existingId, data);
+      setPatients((prev) => prev.map((p) => (p.id === existingId ? { ...p, ...updated } : p)));
+    } else {
+      const created = await createPatient(activeUser.uid, data);
+      setPatients((prev) => [...prev, created]);
+      const newSess = await createMonitoringSession(
+        activeUser.uid,
+        `รอบบันทึก 7 วัน (${created.displayName})`,
+        getTodayYMD(),
+        created.id
+      );
+      setSessions((prev) => [newSess, ...prev]);
+      setSelectedPatientId(created.id);
+      setCurrentSession(newSess);
+    }
+  };
+
+  // Delete additional patient profile and all associated sessions/records
+  const handleDeletePatient = async (patientId: string) => {
+    if (!activeUser) return;
+    const targetSessions = getPatientSessions(sessions, patientId);
+    await deletePatient(activeUser.uid, patientId, targetSessions);
+
+    const removedIds = new Set(targetSessions.map((s) => s.id));
+    const remainingSessions = sessions.filter((s) => !removedIds.has(s.id));
+    setPatients((prev) => prev.filter((p) => p.id !== patientId));
+    setSessions(remainingSessions);
+
+    if (selectedPatientId === patientId) {
+      setSelectedPatientId('primary');
+      const ownerSessions = getPatientSessions(remainingSessions, 'primary');
+      if (ownerSessions.length > 0) {
+        setCurrentSession(ownerSessions[0]);
+      } else {
+        const fresh = await createMonitoringSession(
+          activeUser.uid,
+          'รอบบันทึกความดัน 7 วัน (TSH Protocol)',
+          getTodayYMD(),
+          'primary'
+        );
+        setSessions([fresh, ...remainingSessions]);
+        setCurrentSession(fresh);
+      }
+    }
+  };
 
   // Handlers
   const handleOpenRecordModal = (dayIndex: number, period: MeasurementPeriod, existingRecord?: BPRecord) => {
@@ -212,8 +362,8 @@ export default function App() {
 
   const handleStartNewCycle = async (title: string, startDate: string) => {
     if (!activeUser) return;
-    const newSess = await createMonitoringSession(activeUser.uid, title, startDate);
-    setSessions([newSess, ...sessions]);
+    const newSess = await createMonitoringSession(activeUser.uid, title, startDate, selectedPatientId);
+    setSessions((prev) => [newSess, ...prev]);
     setCurrentSession(newSess);
   };
 
@@ -270,6 +420,8 @@ export default function App() {
     await logoutUser();
     setActiveUser(null);
     setProfile(null);
+    setPatients([]);
+    setSelectedPatientId('primary');
     setSessions([]);
     setCurrentSession(null);
     setRecords([]);
@@ -325,9 +477,10 @@ export default function App() {
 
     const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
+    const safeFileLabel = (activeProfile?.displayName || 'patient').replace(/[^\w\u0E00-\u0E7F-]+/g, '_');
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `TSH_HomeBP_Report_${currentSession?.startDate || '7days'}.csv`);
+    link.setAttribute('download', `TSH_HomeBP_${safeFileLabel}_${currentSession?.startDate || '7days'}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -466,7 +619,9 @@ export default function App() {
         {/* Top Header */}
         <Header
           user={activeUser as any}
-          profile={profile}
+          profile={activeProfile}
+          largeText={largeText}
+          onToggleLargeText={() => setLargeText((prev) => !prev)}
           onOpenProfile={() => setIsProfileOpen(true)}
           onOpenGuidelines={() => setIsGuidelinesOpen(true)}
           onOpenPrintReport={() => setIsPrintReportOpen(true)}
@@ -480,7 +635,7 @@ export default function App() {
         />
 
         {/* Main Body */}
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           
           {/* Guest Mode notice banner if in guest mode */}
           {activeUser.isGuest && (
@@ -501,17 +656,55 @@ export default function App() {
             </div>
           )}
 
+          {/* Multi-Patient Switcher (Owner + Additional Family/Patients) */}
+          <PatientSwitcher
+            ownerProfile={profile}
+            patients={patients}
+            selectedPatientId={selectedPatientId}
+            onSelectPatient={handleSelectPatient}
+            onAddPatient={() => {
+              setEditingPatient(null);
+              setIsPatientModalOpen(true);
+            }}
+            onEditActivePatient={() => {
+              if (selectedPatientId === 'primary') {
+                setIsProfileOpen(true);
+              } else if (activePatientMember) {
+                setEditingPatient(activePatientMember);
+                setIsPatientModalOpen(true);
+              }
+            }}
+          />
+
+          {/* Main-page 7-Day Cycle Switcher & Comparison Table */}
+          <CycleSwitcher
+            userId={activeUser.uid}
+            sessions={activeSessions}
+            currentSession={currentSession}
+            activeRecords={records}
+            targetSys={targetSys}
+            targetDia={targetDia}
+            onSelectSession={(sessId) => {
+              const target = activeSessions.find((s) => s.id === sessId);
+              if (target) setCurrentSession(target);
+            }}
+            onStartNewCycle={handleStartNewCycle}
+          />
+
           {/* TSH Diagnostic Report Summary */}
           <TshReportSummary
             report={tshReport}
-            patientName={profile?.displayName}
+            patientName={activeProfile?.displayName}
             onOpenPrintReport={() => setIsPrintReportOpen(true)}
+            onOpenLineShare={() => setIsLineShareOpen(true)}
           />
 
           {/* 7-Day Protocol Timeline Grid */}
           <ProtocolTimeline
             startDate={currentSession?.startDate || getTodayYMD()}
             records={records}
+            targetSys={targetSys}
+            targetDia={targetDia}
             onOpenRecordModal={handleOpenRecordModal}
             onDeleteRecord={handleDeleteRecord}
             onStartDateChange={handleStartDateChange}
@@ -520,7 +713,9 @@ export default function App() {
           {/* 7-Day Trend Chart */}
           <TrendChart
             records={records}
-            startDateStr={currentSession?.startDate || new Date().toISOString().split('T')[0]}
+            startDateStr={currentSession?.startDate || getTodayYMD()}
+            targetSys={targetSys}
+            targetDia={targetDia}
           />
 
         </main>
@@ -532,7 +727,7 @@ export default function App() {
           ระบบบันทึกความดันโลหิตที่บ้านตามแนวทางสมาคมความดันโลหิตสูงแห่งประเทศไทย (Thai Society of Hypertension - TSH)
         </p>
         <p className="text-[11px] text-[#181A2E]/50">
-          Firebase Project: homebp-d5f86 • เกณฑ์วินิจฉัยความดันโลหิตสูงที่บ้าน &ge; 135/85 mmHg
+          Firebase Project: homebp-d5f86 • เป้าหมายความดันโลหิตของคุณ &lt; {targetSys}/{targetDia} mmHg (มาตรฐาน TSH &lt; 135/85 mmHg)
         </p>
       </footer>
 
@@ -545,6 +740,7 @@ export default function App() {
         dateStr={addDaysYMD(currentSession?.startDate || getTodayYMD(), selectedDayIndex - 1)}
         userId={activeUser.uid}
         sessionId={currentSession?.id || 'default_session'}
+        patientName={selectedPatientId !== 'primary' ? activeProfile?.displayName : undefined}
         existingRecord={selectedRecord}
         onSave={handleSaveRecord}
       />
@@ -554,9 +750,19 @@ export default function App() {
         isOpen={isPrintReportOpen}
         onClose={() => setIsPrintReportOpen(false)}
         session={currentSession}
-        profile={profile}
+        profile={activeProfile}
         records={records}
         report={tshReport}
+      />
+
+      {/* LINE PNG Summary Card Modal */}
+      <LineShareModal
+        isOpen={isLineShareOpen}
+        onClose={() => setIsLineShareOpen(false)}
+        report={tshReport}
+        records={records}
+        session={currentSession}
+        profile={activeProfile}
       />
 
       {/* Educational Guidelines Modal */}
@@ -565,21 +771,42 @@ export default function App() {
         onClose={() => setIsGuidelinesOpen(false)}
       />
 
-      {/* Patient Profile & Cycles Modal */}
+      {/* Add / Edit Additional Patient Modal */}
+      <AddPatientModal
+        isOpen={isPatientModalOpen}
+        onClose={() => {
+          setIsPatientModalOpen(false);
+          setEditingPatient(null);
+        }}
+        editingPatient={editingPatient}
+        onSave={handleSavePatient}
+        onDelete={handleDeletePatient}
+      />
+
+      {/* Owner Profile & Cycles Modal */}
       <PatientProfileModal
         isOpen={isProfileOpen}
         onClose={() => setIsProfileOpen(false)}
         profile={profile}
-        sessions={sessions}
-        currentSessionId={currentSession?.id || ''}
+        sessions={getPatientSessions(sessions, 'primary')}
+        currentSessionId={selectedPatientId === 'primary' ? (currentSession?.id || '') : ''}
         onSaveProfile={async (upd) => {
           await saveUserProfile(upd);
           setProfile(upd);
         }}
-        onStartNewCycle={handleStartNewCycle}
+        onStartNewCycle={async (title, startDate) => {
+          if (!activeUser) return;
+          const newSess = await createMonitoringSession(activeUser.uid, title, startDate, 'primary');
+          setSessions((prev) => [newSess, ...prev]);
+          setSelectedPatientId('primary');
+          setCurrentSession(newSess);
+        }}
         onSelectSession={(sessId) => {
           const target = sessions.find(s => s.id === sessId);
-          if (target) setCurrentSession(target);
+          if (target) {
+            setSelectedPatientId('primary');
+            setCurrentSession(target);
+          }
           setIsProfileOpen(false);
         }}
         onExportCsv={handleExportCsv}

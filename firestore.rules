@@ -44,6 +44,7 @@ service cloud.firestore {
              (!('takingMedication' in data) || data.takingMedication is bool) &&
              (!('targetSys' in data) || (data.targetSys is number && data.targetSys >= 80 && data.targetSys <= 200)) &&
              (!('targetDia' in data) || (data.targetDia is number && data.targetDia >= 40 && data.targetDia <= 120)) &&
+             (!('medicationList' in data) || (data.medicationList is string && data.medicationList.size() <= 500)) &&
              (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 60)) &&
              (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
@@ -58,8 +59,43 @@ service cloud.firestore {
       allow update: if isOwner(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().uid == existing().uid &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'age', 'gender', 'hasHypertensionDiagnosis', 'takingMedication', 'targetSys', 'targetDia', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'age', 'gender', 'hasHypertensionDiagnosis', 'takingMedication', 'medicationList', 'targetSys', 'targetDia', 'updatedAt']);
       allow delete: if isOwner(userId);
+
+      // Additional Patient Members subcollection (family / other patients under same account)
+      function isValidPatientMember(data) {
+        return data.userId is string && data.userId == request.auth.uid &&
+               data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
+               (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+               (!('relationship' in data) || (data.relationship is string && data.relationship.size() <= 60)) &&
+               (!('age' in data) || (data.age is number && data.age >= 0 && data.age <= 130)) &&
+               (!('gender' in data) || (data.gender in ['male', 'female', 'other', 'prefer_not_to_say'])) &&
+               (!('hasHypertensionDiagnosis' in data) || data.hasHypertensionDiagnosis is bool) &&
+               (!('takingMedication' in data) || data.takingMedication is bool) &&
+               (!('medicationList' in data) || (data.medicationList is string && data.medicationList.size() <= 500)) &&
+               (!('targetSys' in data) || (data.targetSys is number && data.targetSys >= 80 && data.targetSys <= 200)) &&
+               (!('targetDia' in data) || (data.targetDia is number && data.targetDia >= 40 && data.targetDia <= 120)) &&
+               (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+               (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 60));
+      }
+
+      match /patients/{patientId} {
+        allow get: if isOwner(userId) && isValidId(patientId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(patientId) &&
+                         isValidPatientMember(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(patientId) &&
+                         isValidPatientMember(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'relationship', 'age', 'gender',
+                           'hasHypertensionDiagnosis', 'takingMedication', 'medicationList',
+                           'targetSys', 'targetDia', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(patientId);
+      }
 
       // BP Records subcollection (TSH 7-Day Protocol)
       function isValidBPRecord(data) {
@@ -116,6 +152,7 @@ service cloud.firestore {
                data.startDate is string && data.startDate.size() <= 10 &&
                data.status in ['in_progress', 'completed', 'archived'] &&
                (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+               (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 128)) &&
                (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 10)) &&
                (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
                (!('completedReadingsCount' in data) || (data.completedReadingsCount is number && data.completedReadingsCount >= 0 && data.completedReadingsCount <= 28)) &&

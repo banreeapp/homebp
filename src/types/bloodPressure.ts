@@ -55,6 +55,7 @@ export interface BPRecord {
 export interface MonitoringSession {
   id: string;
   userId: string;
+  patientId?: string; // undefined = primary account owner
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
   title: string;
@@ -90,6 +91,22 @@ export interface UserProfile {
   updatedAt?: string;
 }
 
+export interface PatientMember {
+  id: string;
+  userId: string;
+  displayName: string;
+  relationship?: string;
+  age?: number;
+  gender?: 'male' | 'female' | 'other' | 'prefer_not_to_say';
+  hasHypertensionDiagnosis?: boolean;
+  takingMedication?: boolean;
+  medicationList?: string;
+  targetSys?: number;
+  targetDia?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface TSHSummaryReport {
   dayCount: number;
   recordedSessionsCount: number; // out of 14
@@ -111,7 +128,9 @@ export interface TSHSummaryReport {
   morningSurge: number; // morningSys - eveningSys
   isMorningSurgeSignificant: boolean; // difference > 15-20 mmHg
   pulsePressure: number; // sys - dia
-  isUnderControl: boolean; // sys < 135 and dia < 85
+  targetSys: number;
+  targetDia: number;
+  isUnderControl: boolean; // sys < targetSys and dia < targetDia
   category: TSHCategory;
   clinicalInterpretation: string;
   lifestyleAdvice: string[];

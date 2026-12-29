@@ -7,6 +7,8 @@ import { addDaysYMD, getTodayYMD, parseLocalDate } from '../utils/dateUtils';
 interface ProtocolTimelineProps {
   startDate: string; // YYYY-MM-DD
   records: BPRecord[];
+  targetSys?: number;
+  targetDia?: number;
   onOpenRecordModal: (dayIndex: number, period: MeasurementPeriod, existingRecord?: BPRecord) => void;
   onDeleteRecord: (recordId: string) => void;
   onStartDateChange?: (newStartDate: string) => Promise<void> | void;
@@ -15,10 +17,13 @@ interface ProtocolTimelineProps {
 export const ProtocolTimeline: React.FC<ProtocolTimelineProps> = ({
   startDate,
   records,
+  targetSys = 135,
+  targetDia = 85,
   onOpenRecordModal,
   onDeleteRecord,
   onStartDateChange,
 }) => {
+  const isCustomTarget = targetSys !== 135 || targetDia !== 85;
   const todayYMD = getTodayYMD();
   const safeStartDate = startDate || todayYMD;
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -116,7 +121,7 @@ export const ProtocolTimeline: React.FC<ProtocolTimelineProps> = ({
             </span>
           </div>
           <div className="text-[11px] text-[#181A2E]/60">
-            * เกณฑ์วัดที่บ้านปกติ: ค่าเฉลี่ย &lt; 135/85 mmHg
+            * {isCustomTarget ? 'เป้าหมายส่วนตัวของคุณ' : 'เกณฑ์วัดที่บ้านปกติ (TSH)'}: ค่าเฉลี่ย &lt; {targetSys}/{targetDia} mmHg
           </div>
         </div>
       </div>

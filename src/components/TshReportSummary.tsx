@@ -12,31 +12,36 @@ import {
   Share2, 
   ShieldCheck,
   Activity,
-  HeartPulse
+  HeartPulse,
+  ImageDown
 } from 'lucide-react';
-import { TSHSummaryReport, BPRecord } from '../types/bloodPressure';
+import { TSHSummaryReport } from '../types/bloodPressure';
 import { TSH_CATEGORIES } from '../utils/tshGuidelines';
 
 interface TshReportSummaryProps {
   report: TSHSummaryReport;
   patientName?: string;
   onOpenPrintReport: () => void;
+  onOpenLineShare: () => void;
 }
 
 export const TshReportSummary: React.FC<TshReportSummaryProps> = ({
   report,
   patientName,
   onOpenPrintReport,
+  onOpenLineShare,
 }) => {
   const [copied, setCopied] = useState(false);
   const catInfo = TSH_CATEGORIES[report.category] || TSH_CATEGORIES.normal;
+  const targetLabel = `${report.targetSys}/${report.targetDia}`;
+  const isCustomTarget = report.targetSys !== 135 || report.targetDia !== 85;
 
   const handleCopySummary = () => {
     const summaryText = `📋 สรุปผลบันทึกความดันโลหิตที่บ้าน 7 วัน (ตามแนวทาง TSH)
 ผู้ป่วย: ${patientName || 'ผู้รับการตรวจ'}
 ------------------------------------
 🎯 ค่าเฉลี่ยมาตรฐาน TSH (วันที่ 2-7): ${report.tshSys || '-'}/${report.tshDia || '-'} mmHg (ชีพจร ${report.tshPulse || '-'} bpm)
-สถานะ: ${catInfo.labelTh} (${report.isUnderControl ? 'ผ่านเกณฑ์เป้าหมาย < 135/85 mmHg' : 'เกินเกณฑ์เป้าหมาย ≥ 135/85 mmHg'})
+สถานะ: ${catInfo.labelTh} (${report.isUnderControl ? `ผ่านเกณฑ์เป้าหมาย < ${targetLabel} mmHg` : `เกินเกณฑ์เป้าหมาย ≥ ${targetLabel} mmHg`})
 
 ☀️ ค่าเฉลี่ยช่วงเช้า: ${report.morningSys || '-'}/${report.morningDia || '-'} mmHg (ชีพจร ${report.morningPulse || '-'} bpm)
 🌙 ค่าเฉลี่ยช่วงเย็น: ${report.eveningSys || '-'}/${report.eveningDia || '-'} mmHg (ชีพจร ${report.eveningPulse || '-'} bpm)
@@ -108,12 +113,16 @@ export const TshReportSummary: React.FC<TshReportSummaryProps> = ({
               {report.isUnderControl ? (
                 <div className="flex items-center gap-1.5 text-xs font-black text-[#006948] bg-white/80 px-3 py-1.5 rounded-xl border border-emerald-300">
                   <CheckCircle className="w-4 h-4 shrink-0" />
-                  <span>ผ่านเกณฑ์เป้าหมายการวัดที่บ้านของ TSH (&lt; 135/85 mmHg)</span>
+                  <span>
+                    ผ่านเกณฑ์{isCustomTarget ? 'เป้าหมายส่วนตัว' : 'เป้าหมายการวัดที่บ้านของ TSH'} (&lt; {targetLabel} mmHg)
+                  </span>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 text-xs font-black text-[#b7102a] bg-white/80 px-3 py-1.5 rounded-xl border border-rose-300">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>สูงกว่าเกณฑ์เป้าหมายการวัดที่บ้านของ TSH (≥ 135/85 mmHg)</span>
+                  <span>
+                    สูงกว่าเกณฑ์{isCustomTarget ? 'เป้าหมายส่วนตัว' : 'เป้าหมายการวัดที่บ้านของ TSH'} (≥ {targetLabel} mmHg)
+                  </span>
                 </div>
               )}
             </div>
@@ -126,11 +135,18 @@ export const TshReportSummary: React.FC<TshReportSummaryProps> = ({
           {/* Quick Actions in Banner */}
           <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0">
             <button
+              onClick={onOpenLineShare}
+              className="px-4 py-2.5 bg-[#006948] hover:bg-[#00855d] text-white text-xs sm:text-sm font-extrabold rounded-xl btn-tertiary-shelf flex items-center justify-center gap-2 cursor-pointer transition"
+            >
+              <ImageDown className="w-4 h-4" />
+              <span>บันทึกรูปส่ง LINE</span>
+            </button>
+            <button
               onClick={handleCopySummary}
               className="px-4 py-2.5 bg-white hover:bg-[#fbf8ff] text-[#181A2E] text-xs sm:text-sm font-extrabold rounded-xl border-1.5 border-[#181A2E]/20 btn-secondary-shelf flex items-center justify-center gap-2 cursor-pointer transition"
             >
               {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-[#b7102a]" />}
-              <span>{copied ? 'คัดลอกเรียบร้อยแล้ว' : 'คัดลอกสรุปผล (LINE/แพทย์)'}</span>
+              <span>{copied ? 'คัดลอกเรียบร้อยแล้ว' : 'คัดลอกข้อความ (LINE/แพทย์)'}</span>
             </button>
             <button
               onClick={onOpenPrintReport}
@@ -161,7 +177,7 @@ export const TshReportSummary: React.FC<TshReportSummaryProps> = ({
           </div>
           <div className="mt-2 pt-2 border-t border-[#181A2E]/10 text-[11px] text-[#181A2E]/70 flex justify-between">
             <span>ชีพจร: {report.morningPulse || '-'} bpm</span>
-            <span>เกณฑ์ &lt; 135/85</span>
+            <span>เกณฑ์ &lt; {targetLabel}</span>
           </div>
         </div>
 
@@ -179,7 +195,7 @@ export const TshReportSummary: React.FC<TshReportSummaryProps> = ({
           </div>
           <div className="mt-2 pt-2 border-t border-[#181A2E]/10 text-[11px] text-[#181A2E]/70 flex justify-between">
             <span>ชีพจร: {report.eveningPulse || '-'} bpm</span>
-            <span>เกณฑ์ &lt; 135/85</span>
+            <span>เกณฑ์ &lt; {targetLabel}</span>
           </div>
         </div>
 
