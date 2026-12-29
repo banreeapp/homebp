@@ -24,6 +24,17 @@ function isGuestUser(userId: string): boolean {
   return userId.startsWith('guest_');
 }
 
+// Firestore rejects objects containing `undefined` field values
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned as T;
+}
+
 // User Profile Service
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
   if (isGuestUser(uid)) {
@@ -52,10 +63,11 @@ export async function saveUserProfile(profile: UserProfile): Promise<void> {
   const path = `users/${profile.uid}`;
   try {
     const docRef = doc(db, 'users', profile.uid);
-    await setDoc(docRef, {
+    const payload = stripUndefined({
       ...profile,
       updatedAt: new Date().toISOString(),
-    }, { merge: true });
+    });
+    await setDoc(docRef, payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -282,11 +294,11 @@ export function subscribeToRecords(
 
 export async function saveBPRecord(record: BPRecord): Promise<void> {
   const recordId = record.id || `rec_${record.dayIndex}_${record.period}_${Date.now()}`;
-  const cleanRecord: BPRecord = {
+  const cleanRecord = stripUndefined({
     ...record,
     id: recordId,
     updatedAt: new Date().toISOString(),
-  };
+  }) as BPRecord;
 
   if (isGuestUser(record.userId)) {
     const key = `tsh_records_${record.userId}_${record.sessionId}`;
@@ -305,7 +317,7 @@ export async function saveBPRecord(record: BPRecord): Promise<void> {
 
   const path = `users/${record.userId}/records/${recordId}`;
   try {
-    await setDoc(doc(db, 'users', record.userId, 'records', recordId), cleanRecord, { merge: true });
+    await setDoc(doc(db, 'users', record.userId, 'records', recordId), cleanRecord);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

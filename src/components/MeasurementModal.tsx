@@ -178,10 +178,27 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
       return;
     }
 
+    if (p1 < 30 || p1 > 250 || p2 < 30 || p2 > 250) {
+      setErrorMsg('ค่าชีพจรที่กรอกอยู่นอกช่วงที่เป็นไปได้ (30-250 bpm)');
+      return;
+    }
+
+    const hasReading3 = showReading3 && s3 > 0 && d3 > 0;
+    if (hasReading3) {
+      if (s3 < 50 || s3 > 280 || d3 < 30 || d3 > 180) {
+        setErrorMsg('ค่าความดันโลหิตครั้งที่ 3 อยู่นอกช่วงทางสรีรวิทยาที่เป็นไปได้ (50-280 / 30-180 mmHg)');
+        return;
+      }
+      if (p3 > 0 && (p3 < 30 || p3 > 250)) {
+        setErrorMsg('ค่าชีพจรครั้งที่ 3 อยู่นอกช่วงที่เป็นไปได้ (30-250 bpm)');
+        return;
+      }
+    }
+
     const calculated = calculateSessionAverage(
       { sys: s1, dia: d1, pulse: p1 },
       { sys: s2, dia: d2, pulse: p2 },
-      showReading3 && s3 > 0 && d3 > 0 ? { sys: s3, dia: d3, pulse: p3 } : undefined
+      hasReading3 ? { sys: s3, dia: d3, pulse: p3 > 0 ? p3 : Math.round((p1 + p2) / 2) } : undefined
     );
 
     const recordToSave: BPRecord = {
@@ -198,20 +215,25 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
       sys2: s2,
       dia2: d2,
       pulse2: p2,
-      sys3: showReading3 && s3 > 0 ? s3 : undefined,
-      dia3: showReading3 && d3 > 0 ? d3 : undefined,
-      pulse3: showReading3 && p3 > 0 ? p3 : undefined,
       avgSys: calculated.avgSys,
       avgDia: calculated.avgDia,
       avgPulse: calculated.avgPulse,
       category: calculated.category,
       armUsed,
       medicationTaken,
-      symptoms,
-      note,
+      symptoms: symptoms.slice(0, 300),
+      note: note.slice(0, 300),
       createdAt: existingRecord?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+
+    if (hasReading3) {
+      recordToSave.sys3 = s3;
+      recordToSave.dia3 = d3;
+      if (p3 > 0) {
+        recordToSave.pulse3 = p3;
+      }
+    }
 
     try {
       setIsSaving(true);
@@ -219,7 +241,20 @@ export const MeasurementModal: React.FC<MeasurementModalProps> = ({
       onClose();
     } catch (err) {
       console.error(err);
-      setErrorMsg('เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง');
+      let detail = '';
+      if (err instanceof Error && err.message) {
+        try {
+          const parsed = JSON.parse(err.message);
+          if (parsed?.error) detail = parsed.error;
+        } catch {
+          detail = err.message;
+        }
+      }
+      setErrorMsg(
+        detail
+          ? `เกิดข้อผิดพลาดในการบันทึกข้อมูล: ${detail}`
+          : 'เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง'
+      );
     } finally {
       setIsSaving(false);
     }
