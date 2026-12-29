@@ -1,13 +1,15 @@
-import React from 'react';
-import { Sun, Moon, Plus, CheckCircle2, Clock, Pill, AlertCircle, Edit3, Trash2 } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Sun, Moon, Plus, Clock, Pill, AlertCircle, Edit3, Trash2, Calendar, X } from 'lucide-react';
 import { BPRecord, MeasurementPeriod } from '../types/bloodPressure';
 import { TSH_CATEGORIES } from '../utils/tshGuidelines';
+import { addDaysYMD, getTodayYMD, parseLocalDate } from '../utils/dateUtils';
 
 interface ProtocolTimelineProps {
   startDate: string; // YYYY-MM-DD
   records: BPRecord[];
   onOpenRecordModal: (dayIndex: number, period: MeasurementPeriod, existingRecord?: BPRecord) => void;
   onDeleteRecord: (recordId: string) => void;
+  onStartDateChange?: (newStartDate: string) => Promise<void> | void;
 }
 
 export const ProtocolTimeline: React.FC<ProtocolTimelineProps> = ({
@@ -15,8 +17,50 @@ export const ProtocolTimeline: React.FC<ProtocolTimelineProps> = ({
   records,
   onOpenRecordModal,
   onDeleteRecord,
+  onStartDateChange,
 }) => {
-  const baseDate = new Date(startDate || new Date().toISOString().split('T')[0]);
+  const todayYMD = getTodayYMD();
+  const safeStartDate = startDate || todayYMD;
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const [isUpdatingDate, setIsUpdatingDate] = useState(false);
+  const pickerContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isDatePickerOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        pickerContainerRef.current &&
+        !pickerContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsDatePickerOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsDatePickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isDatePickerOpen]);
+
+  const handleSelectStartDate = async (newDate: string) => {
+    if (!newDate || !onStartDateChange || newDate === safeStartDate) {
+      setIsDatePickerOpen(false);
+      return;
+    }
+    try {
+      setIsUpdatingDate(true);
+      await onStartDateChange(newDate);
+      setIsDatePickerOpen(false);
+    } finally {
+      setIsUpdatingDate(false);
+    }
+  };
 
   // Map records by `${dayIndex}_${period}`
   const recordMap = new Map<string, BPRecord>();
@@ -80,8 +124,8 @@ export const ProtocolTimeline: React.FC<ProtocolTimelineProps> = ({
       {/* 7 Days Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-3.5">
         {[1, 2, 3, 4, 5, 6, 7].map((dayNum) => {
-          const curDate = new Date(baseDate);
-          curDate.setDate(baseDate.getDate() + (dayNum - 1));
+          const curYMD = addDaysYMD(safeStartDate, dayNum - 1);
+          const curDate = parseLocalDate(curYMD);
           const dateStr = curDate.toLocaleDateString('th-TH', {
             day: 'numeric',
             month: 'short',
@@ -95,18 +139,104 @@ export const ProtocolTimeline: React.FC<ProtocolTimelineProps> = ({
             <div
               key={dayNum}
               className={`bg-white rounded-2xl p-3.5 card-tactile flex flex-col justify-between transition-all ${
-                isDay1 ? 'border-amber-300/80 bg-gradient-to-b from-amber-50/40 to-white' : ''
+                isDay1 ? 'border-amber-300/80 bg-gradient-to-b from-amber-50/40 to-white relative z-10' : ''
               }`}
             >
               {/* Day Header */}
               <div className="border-b border-[#181A2E]/10 pb-2 mb-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-display font-extrabold text-base text-[#181A2E]">
+                <div className="flex items-center justify-between gap-1 flex-wrap">
+                  <span className="font-display font-extrabold text-base text-[#181A2E] whitespace-nowrap">
                     วันที่ {dayNum}
                   </span>
-                  <span className="text-xs font-semibold text-[#181A2E]/60 bg-[#f4f2ff] px-2 py-0.5 rounded-md">
-                    {dateStr}
-                  </span>
+                  {isDay1 && onStartDateChange ? (
+                    <div ref={pickerContainerRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setIsDatePickerOpen((prev) => !prev)}
+                        disabled={isUpdatingDate}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7d5800] bg-white hover:bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-300 shadow-[0_1px_0_rgba(179,128,0,0.2)] transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                        title="เลือกวันที่เริ่มต้น (สามารถเลือกย้อนหลังได้)"
+                      >
+                        <Calendar className="w-3 h-3 text-[#b38000] shrink-0" />
+                        <span>{dateStr}</span>
+                      </button>
+
+                      {isDatePickerOpen && (
+                        <div className="absolute left-0 lg:left-0 top-full mt-1.5 z-30 w-60 bg-white rounded-xl p-3 border-1.5 border-[#181A2E]/15 shadow-lg space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-extrabold text-[#181A2E] flex items-center gap-1.5">
+                              <Calendar className="w-3.5 h-3.5 text-[#b7102a]" />
+                              เลือกวันที่เริ่มต้น (ย้อนหลังได้)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setIsDatePickerOpen(false)}
+                              className="p-0.5 text-[#181A2E]/40 hover:text-[#181A2E] rounded cursor-pointer"
+                              aria-label="ปิดตัวเลือกวันที่"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <input
+                            type="date"
+                            value={safeStartDate}
+                            max={todayYMD}
+                            disabled={isUpdatingDate}
+                            onChange={(e) => handleSelectStartDate(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-bold text-[#181A2E] bg-[#fbf8ff] rounded-lg border-1.5 border-[#181A2E]/20 focus:border-[#b7102a] focus:outline-none"
+                          />
+
+                          <div className="grid grid-cols-3 gap-1">
+                            <button
+                              type="button"
+                              disabled={isUpdatingDate}
+                              onClick={() => handleSelectStartDate(addDaysYMD(todayYMD, -6))}
+                              className={`px-1.5 py-1 text-[10px] font-bold rounded-md border transition cursor-pointer ${
+                                safeStartDate === addDaysYMD(todayYMD, -6)
+                                  ? 'bg-[#b7102a] text-white border-[#b7102a]'
+                                  : 'bg-[#fbf8ff] text-[#181A2E]/80 border-[#181A2E]/15 hover:bg-amber-50 hover:border-amber-300'
+                              }`}
+                            >
+                              ย้อนหลัง 6 วัน
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingDate}
+                              onClick={() => handleSelectStartDate(addDaysYMD(todayYMD, -1))}
+                              className={`px-1.5 py-1 text-[10px] font-bold rounded-md border transition cursor-pointer ${
+                                safeStartDate === addDaysYMD(todayYMD, -1)
+                                  ? 'bg-[#b7102a] text-white border-[#b7102a]'
+                                  : 'bg-[#fbf8ff] text-[#181A2E]/80 border-[#181A2E]/15 hover:bg-amber-50 hover:border-amber-300'
+                              }`}
+                            >
+                              เมื่อวาน
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingDate}
+                              onClick={() => handleSelectStartDate(todayYMD)}
+                              className={`px-1.5 py-1 text-[10px] font-bold rounded-md border transition cursor-pointer ${
+                                safeStartDate === todayYMD
+                                  ? 'bg-[#b7102a] text-white border-[#b7102a]'
+                                  : 'bg-[#fbf8ff] text-[#181A2E]/80 border-[#181A2E]/15 hover:bg-amber-50 hover:border-amber-300'
+                              }`}
+                            >
+                              วันนี้
+                            </button>
+                          </div>
+
+                          <p className="text-[10px] text-[#181A2E]/60 leading-snug">
+                            วันที่ 2–7 จะปรับเรียงต่อจากวันที่ 1 โดยอัตโนมัติ
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-xs font-semibold text-[#181A2E]/60 bg-[#f4f2ff] px-2 py-0.5 rounded-md">
+                      {dateStr}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] font-semibold mt-0.5">
                   {isDay1 ? (

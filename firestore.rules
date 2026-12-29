@@ -144,7 +144,7 @@ service cloud.firestore {
                          isValidMonitoringSession(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'endDate', 'title', 'status', 'completedReadingsCount',
+                           'startDate', 'endDate', 'title', 'status', 'completedReadingsCount',
                            'tshAverageSys', 'tshAverageDia', 'tshAveragePulse',
                            'overallAverageSys', 'overallAverageDia',
                            'morningAverageSys', 'morningAverageDia',

@@ -27,8 +27,10 @@ import {
   subscribeToRecords, 
   saveBPRecord, 
   deleteBPRecord, 
-  seedDemo7DayData 
+  seedDemo7DayData,
+  updateSessionStartDate,
 } from './services/bpService';
+import { addDaysYMD, getTodayYMD } from './utils/dateUtils';
 import { generateTSHReport } from './utils/tshGuidelines';
 import { Header } from './components/Header';
 import { ProtocolTimeline } from './components/ProtocolTimeline';
@@ -213,6 +215,24 @@ export default function App() {
     const newSess = await createMonitoringSession(activeUser.uid, title, startDate);
     setSessions([newSess, ...sessions]);
     setCurrentSession(newSess);
+  };
+
+  const handleStartDateChange = async (newStartDate: string) => {
+    if (!activeUser || !currentSession) return;
+    const updated = await updateSessionStartDate(
+      activeUser.uid,
+      currentSession.id,
+      newStartDate,
+      records
+    );
+    const nextSession: MonitoringSession = {
+      ...currentSession,
+      startDate: updated.startDate,
+      endDate: updated.endDate,
+      updatedAt: updated.updatedAt,
+    };
+    setCurrentSession(nextSession);
+    setSessions((prev) => prev.map((s) => (s.id === nextSession.id ? nextSession : s)));
   };
 
   // Google Sign-In Handler
@@ -490,10 +510,11 @@ export default function App() {
 
           {/* 7-Day Protocol Timeline Grid */}
           <ProtocolTimeline
-            startDate={currentSession?.startDate || new Date().toISOString().split('T')[0]}
+            startDate={currentSession?.startDate || getTodayYMD()}
             records={records}
             onOpenRecordModal={handleOpenRecordModal}
             onDeleteRecord={handleDeleteRecord}
+            onStartDateChange={handleStartDateChange}
           />
 
           {/* 7-Day Trend Chart */}
@@ -521,11 +542,7 @@ export default function App() {
         onClose={() => setIsRecordModalOpen(false)}
         dayIndex={selectedDayIndex}
         period={selectedPeriod}
-        dateStr={(() => {
-          const base = new Date(currentSession?.startDate || new Date());
-          base.setDate(base.getDate() + (selectedDayIndex - 1));
-          return base.toISOString().split('T')[0];
-        })()}
+        dateStr={addDaysYMD(currentSession?.startDate || getTodayYMD(), selectedDayIndex - 1)}
         userId={activeUser.uid}
         sessionId={currentSession?.id || 'default_session'}
         existingRecord={selectedRecord}

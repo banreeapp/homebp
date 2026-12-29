@@ -10,10 +10,12 @@ import {
   where,
   orderBy,
   onSnapshot,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { BPRecord, MonitoringSession, UserProfile } from '../types/bloodPressure';
 import { calculateSessionAverage, classifyTSH } from '../utils/tshGuidelines';
+import { addDaysYMD, getTodayYMD } from '../utils/dateUtils';
 
 const GUEST_DISPATCH_EVENT = 'tsh_guest_records_updated';
 
@@ -133,6 +135,68 @@ export async function updateSessionMetrics(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSessionStartDate(
+  userId: string,
+  sessionId: string,
+  newStartDate: string,
+  existingRecords: BPRecord[] = []
+): Promise<{ startDate: string; endDate: string; updatedAt: string }> {
+  const safeStart = /^\d{4}-\d{2}-\d{2}$/.test(newStartDate) ? newStartDate : getTodayYMD();
+  const newEndDate = addDaysYMD(safeStart, 6);
+  const updatedAt = new Date().toISOString();
+
+  if (isGuestUser(userId)) {
+    const sessions = await getSessions(userId);
+    const updatedSessions = sessions.map((s) =>
+      s.id === sessionId ? { ...s, startDate: safeStart, endDate: newEndDate, updatedAt } : s
+    );
+    localStorage.setItem(`tsh_sessions_${userId}`, JSON.stringify(updatedSessions));
+
+    const recKey = `tsh_records_${userId}_${sessionId}`;
+    const rawRecs = localStorage.getItem(recKey);
+    if (rawRecs) {
+      const list: BPRecord[] = JSON.parse(rawRecs);
+      const updatedRecs = list.map((r) => ({
+        ...r,
+        date: addDaysYMD(safeStart, r.dayIndex - 1),
+        updatedAt,
+      }));
+      localStorage.setItem(recKey, JSON.stringify(updatedRecs));
+      window.dispatchEvent(
+        new CustomEvent(GUEST_DISPATCH_EVENT, { detail: { userId, sessionId } })
+      );
+    }
+    return { startDate: safeStart, endDate: newEndDate, updatedAt };
+  }
+
+  const sessionPath = `users/${userId}/sessions/${sessionId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', userId, 'sessions', sessionId), {
+      startDate: safeStart,
+      endDate: newEndDate,
+      updatedAt,
+    });
+
+    existingRecords.forEach((rec) => {
+      if (rec.id && rec.sessionId === sessionId) {
+        const expectedDate = addDaysYMD(safeStart, rec.dayIndex - 1);
+        if (rec.date !== expectedDate) {
+          batch.update(doc(db, 'users', userId, 'records', rec.id), {
+            date: expectedDate,
+            updatedAt,
+          });
+        }
+      }
+    });
+
+    await batch.commit();
+    return { startDate: safeStart, endDate: newEndDate, updatedAt };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, sessionPath);
   }
 }
 
